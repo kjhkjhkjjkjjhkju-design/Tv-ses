@@ -1,0 +1,89 @@
+name: TV Sesi APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      # GitHub'a zip'i açmadan yüklediysen burada kendisi açılır.
+      # Zip yoksa (proje klasörünü açık yüklediysen) depo içeriği doğrudan kullanılır.
+      - name: Zip'i bul ve aç
+        run: |
+          set -e
+          mkdir -p _proje
+          ZIP=$(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' -not -path './_proje/*' -printf '%T@ %p\n' | sort -nr | head -n1 | cut -d' ' -f2-)
+          if [ -n "$ZIP" ]; then
+            echo "Zip bulundu: $ZIP"
+            unzip -q -o "$ZIP" -d _proje
+            SETTINGS=$(find _proje -maxdepth 4 -name 'settings.gradle*' -not -path '*__MACOSX*' | head -n1)
+          else
+            echo "Zip yok, depo içeriği kullanılacak"
+            SETTINGS=$(find . -maxdepth 4 -name 'settings.gradle*' -not -path './_proje/*' -not -path './.git/*' | head -n1)
+          fi
+          if [ -z "$SETTINGS" ]; then
+            echo "HATA: settings.gradle bulunamadı. Zip'in içinde Android projesi olmalı."
+            exit 1
+          fi
+          PROJ=$(dirname "$SETTINGS")
+          echo "Proje klasörü: $PROJ"
+          echo "PROJ=$PROJ" >> "$GITHUB_ENV"
+          ls -la "$PROJ"
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: APK derle
+        run: |
+          set -e
+          cd "$PROJ"
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon assembleRelease
+          else
+            gradle --no-daemon assembleRelease
+          fi
+
+      - name: APK'yı topla
+        run: |
+          set -e
+          APK=$(find "$PROJ" -path '*outputs/apk/release/*.apk' | head -n1)
+          if [ -z "$APK" ]; then echo "HATA: APK üretilemedi"; exit 1; fi
+          cp "$APK" TvSes.apk
+          ls -la TvSes.apk
+
+      - name: APK'yı Actions çıktısı olarak yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: TvSes-apk
+          path: TvSes.apk
+
+      # Telefona/TV'ye doğrudan indirmek için: depo > Releases bölümünde APK görünür.
+      - name: Release oluştur
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" TvSes.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "TV Sesi - build ${{ github.run_number }}" \
+            --notes "Otomatik derleme. TvSes.apk dosyasını indirip kur."
